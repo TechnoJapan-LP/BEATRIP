@@ -107,3 +107,43 @@ describe("computeJudgement", () => {
     assert.equal(j!.verdict, "normal");
   });
 });
+
+// ---------------------------------------------------------------- 通信量対策の回帰テスト
+
+import { mergeObservations } from "../src/lib/deals/price-observations";
+
+describe("mergeObservations の changed (変化が無ければ書き戻さない)", () => {
+  const now = new Date("2026-11-25T12:00:00Z").getTime();
+  const day = "2026-11-25";
+
+  test("同じ日に同じか高い価格を観測しても changed=false (書き込み不要)", () => {
+    const existing: Observation[] = [{ d: day, p: 10000, c: "Economy" }];
+    const r = mergeObservations(existing, day, [{ cabin: "Economy", price: 12000 }], now);
+    assert.equal(r.changed, false);
+    assert.equal(r.added, 0);
+  });
+
+  test("同じ日でも安くなれば changed=true (その日の最安値を更新)", () => {
+    const existing: Observation[] = [{ d: day, p: 10000, c: "Economy" }];
+    const r = mergeObservations(existing, day, [{ cabin: "Economy", price: 9000 }], now);
+    assert.equal(r.changed, true);
+    assert.equal(r.observations[0].p, 9000);
+  });
+
+  test("新しい日の観測は changed=true / added=1", () => {
+    const existing: Observation[] = [{ d: "2026-11-24", p: 10000, c: "Economy" }];
+    const r = mergeObservations(existing, day, [{ cabin: "Economy", price: 11000 }], now);
+    assert.equal(r.changed, true);
+    assert.equal(r.added, 1);
+  });
+
+  test("保持期限 (400日) を過ぎた点の掃除も changed=true", () => {
+    const existing: Observation[] = [
+      { d: "2025-01-01", p: 8000, c: "Economy" }, // 期限切れ
+      { d: day, p: 10000, c: "Economy" },
+    ];
+    const r = mergeObservations(existing, day, [{ cabin: "Economy", price: 12000 }], now);
+    assert.equal(r.changed, true);
+    assert.equal(r.observations.length, 1);
+  });
+});

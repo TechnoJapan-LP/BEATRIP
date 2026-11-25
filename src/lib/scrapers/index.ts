@@ -96,8 +96,11 @@ export async function scrapeAirline(code: string): Promise<ScrapeResult> {
 
   try {
     const scraper = createScraper(code);
-    // 1社あたり最大10秒。遅いサイトは諦めて全体を止めない
-    return await withTimeout(scraper.scrape(), 10000, fallback);
+    // 1社あたり最大25秒。遅いサイトは諦めて全体を止めない (全社並列なので
+    // 全体の所要時間は最も遅い1社で決まる)。10秒だった頃は fetchHtml の
+    // 一時故障リトライ (8s + 1.5s + 8s) が枠内に収まらず、応答の遅い
+    // flypeach.com が「Scrape timeout」で打ち切られていた (2026-11)
+    return await withTimeout(scraper.scrape(), 25000, fallback);
   } catch (error) {
     return {
       airlineCode: code,

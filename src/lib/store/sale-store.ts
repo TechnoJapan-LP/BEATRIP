@@ -73,6 +73,10 @@ async function loadSalesRaw(airlineCode: string): Promise<StoredSaleData> {
         const seed = await loadFromFs(airlineCode);
         return seed ?? EMPTY;
       } catch (e) {
+        // 収集スクリプトでは握りつぶさない。読めなかったまま同梱の古いデータと
+        // 比較すると「新着」を誤検知し、続く書き込みが通れば本番データを古い
+        // 内容で上書きしてしまう (2026-11 KV 停止中に「新着18件」と誤報告した)
+        if (isStandalone()) throw e;
         console.warn(`[SaleStore] KV read failed for ${airlineCode}:`, e);
       }
     }
@@ -107,6 +111,7 @@ async function loadKvIndexRaw(): Promise<string[]> {
     const indexed = await kv.smembers(KV_KEYS.index);
     return indexed.map((c) => String(c).toUpperCase());
   } catch (e) {
+    if (isStandalone()) throw e;
     console.warn("[SaleStore] KV index read failed:", e);
     return [];
   }
@@ -226,6 +231,8 @@ export async function saveSalesAndDetectChanges(
       await kv.set(KV_KEYS.sale(result.airlineCode), updated);
       await kv.sadd(KV_KEYS.index, result.airlineCode.toUpperCase());
     } catch (e) {
+      // 収集スクリプトでは失敗として上げる (サイト表示中は従来どおり警告のみ)
+      if (isStandalone()) throw e;
       console.warn(`[SaleStore] KV write failed for ${result.airlineCode}:`, e);
     }
   } else {

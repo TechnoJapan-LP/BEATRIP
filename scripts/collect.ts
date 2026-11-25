@@ -186,6 +186,12 @@ async function check(): Promise<void> {
   console.log("OK: 収集は正常です");
 }
 
-(process.argv.includes("--check") ? check() : collect()).catch((e) => {
-  fail(`予期しないエラー: ${(e as Error).stack ?? e}`);
+// 収集側は予期しない例外でも黙る (静音運用)。そのとき最終収集の記録は
+// 更新されないので、番犬 (--check) が翌日までに必ず失敗して知らせる。
+// 番犬側の例外 (KV 停止など) は失敗させる = それが唯一の警報になる。
+const isCheck = process.argv.includes("--check");
+(isCheck ? check() : collect()).catch((e) => {
+  const msg = `予期しないエラー: ${(e as Error).message ?? e}`;
+  if (isCheck) fail(msg);
+  stop(msg);
 });

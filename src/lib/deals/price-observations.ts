@@ -115,22 +115,28 @@ export function mergeObservations(
   day: string,
   entries: { cabin: Observation["c"]; price: number }[],
   now: number = Date.now()
-): { observations: Observation[]; added: number } {
+): { observations: Observation[]; added: number; changed: boolean } {
   const kept = existing.filter((o) => isFresh(o.d, now));
   let added = 0;
+  // 保持期限切れの掃除も「変化」に数える (書き戻さないと古い点が残り続ける)
+  let changed = kept.length !== existing.length;
 
   for (const { cabin, price } of entries) {
     const idx = kept.findIndex((o) => o.d === day && o.c === cabin);
     if (idx >= 0) {
-      if (price < kept[idx].p) kept[idx] = { d: day, p: price, c: cabin };
+      if (price < kept[idx].p) {
+        kept[idx] = { d: day, p: price, c: cabin };
+        changed = true;
+      }
     } else {
       kept.push({ d: day, p: price, c: cabin });
       added++;
+      changed = true;
     }
   }
 
   kept.sort((a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : 0));
-  return { observations: kept, added };
+  return { observations: kept, added, changed };
 }
 
 /**
@@ -199,9 +205,12 @@ export async function recordPriceObservations(
 
     const merged = mergeObservations(existing ?? [], day, entries, now);
     points += merged.added;
-    pipe.set(kvKey(routeKey), merged.observations);
     index.add(routeKey);
     written++;
+    // 観測は1日1点 (その日の最安値) なので、同じ日の2回目以降の多くは変化が無い。
+    // 変化が無い路線まで毎回書き戻すと通信量が倍になる。Upstash 無料枠は
+    // 月間通信量 10GB で、2026-11 にこれを超えてデータベースが停止した
+    if (merged.changed) pipe.set(kvKey(routeKey), merged.observations);
   }
   pipe.set(INDEX_KEY, Array.from(index));
   await pipe.exec();
