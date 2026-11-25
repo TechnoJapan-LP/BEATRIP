@@ -37,17 +37,31 @@ function fail(msg: string): never {
   process.exit(1);
 }
 
-function guardEnvironment(): void {
+/**
+ * 静音運用 (2026-11 〜 運用休止中): 収集ジョブは失敗してもメールを出さない
+ * (exit 0 + ::warning::)。3時間おきに失敗メールが届くと通知が埋もれるため、
+ * 警報は番犬 (--check, 1日1回) に一本化する。番犬は「28時間収集が無い /
+ * 価格観測が0路線 / 直前回にエラー」のどれでも失敗するので、収集の異常は
+ * 最大1日遅れで必ず1通だけ届く。
+ */
+function stop(msg: string): never {
+  console.warn(`::warning::${msg}`);
+  process.exit(0);
+}
+
+function guardEnvironment(mode: "collect" | "check"): void {
   // 安全装置1: KV 必須。未設定だと各ストアがローカル FS にフォールバックし、
   // Actions の使い捨てディスクに書いて消える = 収集したつもりで全損する。
   const hasKv =
     (process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL) &&
     (process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN);
   if (!hasKv) {
-    fail(
-      "KV_REST_API_URL / KV_REST_API_TOKEN が未設定です。保存先が無いため中止します " +
-        "(Settings → Secrets and variables → Actions に登録)"
-    );
+    const msg =
+      "KV_REST_API_URL / KV_REST_API_TOKEN が未設定で、データを保存できません " +
+      "(Settings → Secrets and variables → Actions に登録)";
+    // 収集側は黙って止まり、番犬側が1日1回だけ失敗して知らせる
+    if (mode === "collect") stop(msg);
+    fail(msg);
   }
 
   // 安全装置2: mock 禁止。SCRAPER_MODE の既定は "mock" で、その場合は
@@ -67,7 +81,7 @@ function guardEnvironment(): void {
 }
 
 async function collect(): Promise<void> {
-  guardEnvironment();
+  guardEnvironment("collect");
 
   const { scrapeAllAirlines } = await import("../src/lib/scrapers/index");
   const { saveSalesAndDetectChanges } = await import("../src/lib/store/sale-store");
@@ -138,20 +152,38 @@ async function collect(): Promise<void> {
 
   console.log(JSON.stringify(summary, null, 2));
   if (errors.length > 0) {
-    fail(`収集は完了しましたが ${errors.length} 件のエラーがあります: ${errors.join(" / ")}`);
+    // 一時的な失敗は次回 (3時間後) に回復することが多い。続くようなら
+    // 番犬が summary.errors を見て1日1回だけ知らせる
+    stop(`収集は完了しましたが ${errors.length} 件のエラーがあります: ${errors.join(" / ")}`);
   }
 }
 
 async function check(): Promise<void> {
-  guardEnvironment();
+  guardEnvironment("check");
   const { getKV } = await import("../src/lib/store/kv");
-  const last = await getKV()!.get<{ at: string }>(LAST_RUN_KEY);
+  const last = await getKV()!.get<{
+    at: string;
+    observations?: { routes: number };
+    errors?: string[];
+  }>(LAST_RUN_KEY);
   if (!last?.at) fail("収集の記録がまだありません (collect が一度も成功していない)");
   const ageH = (Date.now() - new Date(last.at).getTime()) / 3_600_000;
   console.log(`最終収集: ${last.at} (${ageH.toFixed(1)} 時間前)`);
+
+  // 静音運用では collect は失敗しても黙るので、異常の検知はここが唯一の窓口
+  const problems: string[] = [];
   if (ageH > STALE_HOURS) {
-    fail(`最終収集から ${ageH.toFixed(0)} 時間経過しています (しきい値 ${STALE_HOURS}h)`);
+    problems.push(`最終収集から ${ageH.toFixed(0)} 時間経過 (しきい値 ${STALE_HOURS}h)`);
   }
+  // 価格観測は来年使う中核資産。セールだけ取れて観測が0のまま、を見逃さない
+  if ((last.observations?.routes ?? 0) === 0) {
+    problems.push("直前の収集で価格観測が0路線 (TRAVELPAYOUTS_API_TOKEN を確認)");
+  }
+  if (last.errors && last.errors.length > 0) {
+    problems.push(`直前の収集でエラー: ${last.errors.join(" / ")}`);
+  }
+  if (problems.length > 0) fail(problems.join(" | "));
+  console.log("OK: 収集は正常です");
 }
 
 (process.argv.includes("--check") ? check() : collect()).catch((e) => {

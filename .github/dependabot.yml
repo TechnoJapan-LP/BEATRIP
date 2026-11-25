@@ -1,3 +1,7 @@
+# ★運用休止中 (2026-11〜): バージョン更新PRを止めている (open-pull-requests-limit: 0)。
+#   データ収集 (collect.yml) だけを動かし、依存ライブラリは更新しない方針のため。
+#   再開するときは各 ecosystem の open-pull-requests-limit を 5 程度に戻す。
+#   脆弱性アラート (Security タブ) はこの設定とは別で、止めていない。
 # GitHub Dependabot 設定
 # 依存ライブラリの既知脆弱性を週次で検知し、PRを自動作成する。
 # 詳細: https://docs.github.com/code-security/dependabot/dependabot-version-updates
@@ -12,7 +16,7 @@ updates:
       day: "monday"
       time: "06:00"
       timezone: "Asia/Tokyo"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
     # マイナー/パッチは1つのPRにまとめる。メジャーは個別PR。
@@ -27,6 +31,7 @@ updates:
   # GitHub Actions（将来CIを追加した時のため）
   - package-ecosystem: "github-actions"
     directory: "/"
+    open-pull-requests-limit: 0
     schedule:
       interval: "weekly"
       day: "monday"
